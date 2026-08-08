@@ -7,6 +7,10 @@ services:
       - ./backend:/app
     environment:
       - PYTHONUNBUFFERED=1
+      - LM_STUDIO_BASE_URL=http://host.docker.internal:1234/v1
+      - LM_STUDIO_MODEL=google/gemma-4-26b-a4b-qat
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   frontend-nurse:
     build: ./frontend-nurse

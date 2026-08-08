@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Basic scaffolding exists for all three subprojects (`backend`, `frontend-nurse`, `frontend-examiner`) — each runs and the frontends successfully call the backend's `/health` endpoint. No business logic (exam sessions, LM Studio integration, websockets, examiner corrections) has been implemented yet — that's future work. Update this file as the real structure is built out.
+Basic scaffolding exists for all three subprojects (`backend`, `frontend-nurse`, `frontend-examiner`) — each runs and the frontends successfully call the backend's `/health` endpoint. The backend now connects to LM Studio (`app/lmstudio.py`, config in `app/config.py`) via `GET /llm/health` and `POST /llm/chat`, both exercised against a live LM Studio instance. No exam-session business logic, websockets, or examiner-correction mechanism has been implemented yet — that's future work. Update this file as the real structure is built out.
 
 ## What Nurse is
 
