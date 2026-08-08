@@ -16,7 +16,7 @@ def test_current_scenario_returns_chest_pain_brief() -> None:
     assert "brief" in body
 
 
-def test_llm_chat_injects_patient_persona_system_prompt(monkeypatch) -> None:
+def test_llm_chat_injects_patient_persona_system_prompt(monkeypatch, nurse_headers) -> None:
     captured = {}
 
     async def fake_chat_completion(messages, **kwargs):
@@ -25,9 +25,11 @@ def test_llm_chat_injects_patient_persona_system_prompt(monkeypatch) -> None:
 
     monkeypatch.setattr(lmstudio, "chat_completion", fake_chat_completion)
 
+    session_id = client.post("/sessions", json={}, headers=nurse_headers).json()["session_id"]
     client.post(
         "/llm/chat",
-        json={"session_id": "session-persona", "messages": [{"role": "user", "content": "Bonjour"}]},
+        json={"session_id": session_id, "messages": [{"role": "user", "content": "Bonjour"}]},
+        headers=nurse_headers,
     )
 
     system_message = captured["messages"][0]

@@ -1,11 +1,12 @@
+import uuid
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from app import lmstudio, scenarios, store
+from app import auth, lmstudio, scenarios, store
 from app.lmstudio import LMStudioError
 
 
@@ -53,6 +54,10 @@ class ChatRequest(BaseModel):
     scenario_id: str | None = None
 
 
+class SessionCreateRequest(BaseModel):
+    scenario_id: str | None = None
+
+
 @app.get("/scenario")
 def current_scenario(scenario_id: str | None = None) -> dict[str, str]:
     """The patient case the AI is playing, for the nurse's pre-interview brief."""
@@ -60,8 +65,25 @@ def current_scenario(scenario_id: str | None = None) -> dict[str, str]:
     return {"id": scenario.id, "title": scenario.title, "brief": scenario.brief}
 
 
+@app.post("/sessions")
+def create_session(
+    request: SessionCreateRequest,
+    user: auth.CurrentUser = Depends(auth.get_nurse_user),
+) -> dict[str, Any]:
+    """Mint a new exam session owned by the authenticated nurse."""
+    session_id = uuid.uuid4().hex
+    return store.create_session(session_id, user.sub, user.username, request.scenario_id)
+
+
 @app.post("/llm/chat")
-async def llm_chat(request: ChatRequest) -> dict[str, Any]:
+async def llm_chat(
+    request: ChatRequest,
+    user: auth.CurrentUser = Depends(auth.get_nurse_user),
+) -> dict[str, Any]:
+    session = store.get_session(request.session_id)
+    if session is None or session["nurse_user_id"] != user.sub:
+        raise HTTPException(status_code=403, detail="not your session")
+
     if not request.messages:
         raise HTTPException(status_code=400, detail="messages must not be empty")
 
@@ -87,14 +109,32 @@ async def llm_chat(request: ChatRequest) -> dict[str, Any]:
 
 
 @app.get("/sessions")
-def list_sessions() -> list[dict[str, Any]]:
+def list_sessions(user: auth.CurrentUser = Depends(auth.get_examiner_user)) -> list[dict[str, Any]]:
     """All exam sessions with any recorded chat, most recent first — used by the examiner view."""
     return store.list_sessions()
 
 
 @app.get("/sessions/{session_id}/messages")
-def session_messages(session_id: str) -> list[dict[str, Any]]:
-    """Full persisted transcript for one session, for the examiner to watch live or review later."""
+def session_messages(
+    session_id: str,
+    user: auth.CurrentUser = Depends(auth.get_current_user),
+) -> list[dict[str, Any]]:
+    """Full persisted transcript for one session, for the examiner to watch live or review later,
+    or for the owning nurse to hydrate their own chat on reload.
+
+    An examiner viewing a session for the first time claims it as theirs
+    (store.claim_examiner) — first viewer wins, mirroring the first-write-wins
+    original_content pattern used for corrections.
+    """
+    session = store.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="session not found")
+
+    if "examiner" in user.roles:
+        store.claim_examiner(session_id, user.sub, user.username)
+    elif not ("nurse" in user.roles and session["nurse_user_id"] == user.sub):
+        raise HTTPException(status_code=403, detail="not authorized for this session")
+
     return store.get_messages(session_id)
 
 
@@ -103,7 +143,12 @@ class MessageCorrection(BaseModel):
 
 
 @app.patch("/sessions/{session_id}/messages/{message_id}")
-def correct_message(session_id: str, message_id: int, correction: MessageCorrection) -> dict[str, Any]:
+def correct_message(
+    session_id: str,
+    message_id: int,
+    correction: MessageCorrection,
+    user: auth.CurrentUser = Depends(auth.get_examiner_user),
+) -> dict[str, Any]:
     """Let the examiner overwrite an AI turn that has gone off track.
 
     The correction replaces the stored content (the original is kept in
@@ -115,10 +160,15 @@ def correct_message(session_id: str, message_id: int, correction: MessageCorrect
     if not content:
         raise HTTPException(status_code=400, detail="content must not be empty")
 
+    session = store.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="session not found")
+
     message = store.get_message(session_id, message_id)
     if message is None:
         raise HTTPException(status_code=404, detail="message not found")
     if message["role"] != "assistant":
         raise HTTPException(status_code=400, detail="only assistant messages can be corrected")
 
-    return store.update_message(session_id, message_id, content)
+    store.claim_examiner(session_id, user.sub, user.username)
+    return store.update_message(session_id, message_id, content, user.sub, user.username)

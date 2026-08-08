@@ -14,6 +14,7 @@ services:
       - NURSE_DB_NAME=nurse
       - NURSE_DB_USER=nurse
       - NURSE_DB_PASSWORD=${NURSE_DB_PASSWORD:?Set NURSE_DB_PASSWORD in .env, matching Infra's .env}
+      - KEYCLOAK_JWKS_URL=http://keycloak:8080/realms/nurse/protocol/openid-connect/certs
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:

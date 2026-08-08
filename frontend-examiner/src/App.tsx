@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
+import { useAuth } from 'react-oidc-context'
+import { apiFetch } from './api'
 import './App.css'
 
-const API_BASE_URL = 'http://localhost:8001'
 const SESSIONS_POLL_MS = 3000
 const TRANSCRIPT_POLL_MS = 2000
 
 interface SessionSummary {
   session_id: string
+  nurse_username: string
+  examiner_username: string | null
   started_at: string
   last_activity: string
   message_count: number
@@ -31,6 +34,9 @@ function formatTime(iso: string): string {
 }
 
 function App() {
+  const auth = useAuth()
+  const accessToken = auth.user?.access_token
+
   const [backendStatus, setBackendStatus] = useState<BackendStatus>('checking')
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [selectedSession, setSelectedSession] = useState<string | null>(null)
@@ -42,17 +48,18 @@ function App() {
   const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/health`)
+    apiFetch(accessToken, '/health')
       .then((res) => setBackendStatus(res.ok ? 'online' : 'offline'))
       .catch(() => setBackendStatus('offline'))
-  }, [])
+  }, [accessToken])
 
   useEffect(() => {
+    if (!auth.isAuthenticated) return
     let cancelled = false
 
     async function loadSessions() {
       try {
-        const res = await fetch(`${API_BASE_URL}/sessions`)
+        const res = await apiFetch(accessToken, '/sessions')
         if (!res.ok) return
         const body: SessionSummary[] = await res.json()
         if (cancelled) return
@@ -69,7 +76,7 @@ function App() {
       cancelled = true
       clearInterval(interval)
     }
-  }, [])
+  }, [auth.isAuthenticated, accessToken])
 
   useEffect(() => {
     setEditingId(null)
@@ -87,7 +94,7 @@ function App() {
 
     async function loadMessages() {
       try {
-        const res = await fetch(`${API_BASE_URL}/sessions/${selectedSession}/messages`)
+        const res = await apiFetch(accessToken, `/sessions/${selectedSession}/messages`)
         if (!res.ok) return
         const body: TranscriptMessage[] = await res.json()
         if (!cancelled) setMessages(body)
@@ -102,7 +109,7 @@ function App() {
       cancelled = true
       clearInterval(interval)
     }
-  }, [selectedSession])
+  }, [selectedSession, accessToken])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -129,9 +136,8 @@ function App() {
     setCorrectionError(null)
 
     try {
-      const res = await fetch(`${API_BASE_URL}/sessions/${selectedSession}/messages/${messageId}`, {
+      const res = await apiFetch(accessToken, `/sessions/${selectedSession}/messages/${messageId}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content }),
       })
 
@@ -151,6 +157,33 @@ function App() {
     }
   }
 
+  if (auth.isLoading) {
+    return (
+      <div className="examiner-page">
+        <p className="transcript-empty">Loading…</p>
+      </div>
+    )
+  }
+
+  if (auth.error) {
+    return (
+      <div className="examiner-page sign-in-page">
+        <p className="transcript-error">Sign-in error: {auth.error.message}</p>
+        <button onClick={() => auth.signinRedirect()}>Try again</button>
+      </div>
+    )
+  }
+
+  if (!auth.isAuthenticated) {
+    return (
+      <div className="examiner-page sign-in-page">
+        <h1>Nurse — Examiner Console</h1>
+        <p>Sign in with your examiner account to review exam sessions.</p>
+        <button onClick={() => auth.signinRedirect()}>Sign in</button>
+      </div>
+    )
+  }
+
   return (
     <div className="examiner-page">
       <header className="examiner-header">
@@ -159,6 +192,12 @@ function App() {
           {backendStatus === 'checking' && 'Checking backend…'}
           {backendStatus === 'online' && 'Backend connected'}
           {backendStatus === 'offline' && 'Backend unreachable'}
+        </span>
+        <span className="examiner-user">
+          {auth.user?.profile.preferred_username}
+          <button className="sign-out-button" onClick={() => auth.removeUser()}>
+            Sign out
+          </button>
         </span>
       </header>
 
@@ -173,9 +212,10 @@ function App() {
                   className={`session-item${session.session_id === selectedSession ? ' session-item--active' : ''}`}
                   onClick={() => setSelectedSession(session.session_id)}
                 >
-                  <span className="session-item-id">{session.session_id.slice(0, 8)}</span>
+                  <span className="session-item-id">{session.nurse_username}</span>
                   <span className="session-item-meta">
                     {session.message_count} msgs · {formatTime(session.last_activity)}
+                    {session.examiner_username && ` · reviewed by ${session.examiner_username}`}
                   </span>
                 </button>
               </li>
