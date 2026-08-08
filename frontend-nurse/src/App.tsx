@@ -16,6 +16,12 @@ interface TranscriptMessage {
   corrected_at: string | null
 }
 
+interface Scenario {
+  id: string
+  title: string
+  brief: string
+}
+
 type LlmStatus = 'checking' | 'online' | 'offline'
 
 const SESSION_STORAGE_KEY = 'nurse-exam-session-id'
@@ -35,12 +41,20 @@ function App() {
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [llmStatus, setLlmStatus] = useState<LlmStatus>('checking')
+  const [scenario, setScenario] = useState<Scenario | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     fetch(`${API_BASE_URL}/llm/health`)
       .then((res) => (res.ok ? setLlmStatus('online') : setLlmStatus('offline')))
       .catch(() => setLlmStatus('offline'))
+  }, [])
+
+  useEffect(() => {
+    fetch(`${API_BASE_URL}/scenario`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => setScenario(body))
+      .catch(() => setScenario(null))
   }, [])
 
   useEffect(() => {
@@ -166,6 +180,13 @@ function App() {
           {llmStatus === 'offline' && 'LLM unreachable'}
         </span>
       </header>
+
+      {scenario && (
+        <div className="chat-brief">
+          <span className="chat-brief-title">{scenario.title}</span>
+          <p>{scenario.brief}</p>
+        </div>
+      )}
 
       <div className="chat-window">
         {messages.length === 0 && (
