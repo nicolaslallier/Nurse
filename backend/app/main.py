@@ -5,7 +5,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from app import lmstudio, store
+from app import lmstudio, scenarios, store
 from app.lmstudio import LMStudioError
 
 
@@ -50,6 +50,14 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     session_id: str
     messages: list[ChatMessage]
+    scenario_id: str | None = None
+
+
+@app.get("/scenario")
+def current_scenario(scenario_id: str | None = None) -> dict[str, str]:
+    """The patient case the AI is playing, for the nurse's pre-interview brief."""
+    scenario = scenarios.get_scenario(scenario_id)
+    return {"id": scenario.id, "title": scenario.title, "brief": scenario.brief}
 
 
 @app.post("/llm/chat")
@@ -61,9 +69,12 @@ async def llm_chat(request: ChatRequest) -> dict[str, Any]:
     if latest.role == "user":
         store.save_message(request.session_id, latest.role, latest.content)
 
+    scenario = scenarios.get_scenario(request.scenario_id)
+    system_message = {"role": "system", "content": scenario.system_prompt}
+
     try:
         result = await lmstudio.chat_completion(
-            [message.model_dump() for message in request.messages]
+            [system_message] + [message.model_dump() for message in request.messages]
         )
     except LMStudioError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

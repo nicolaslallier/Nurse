@@ -38,7 +38,8 @@ def test_llm_health_unreachable(monkeypatch) -> None:
 
 def test_llm_chat_ok(monkeypatch) -> None:
     async def fake_chat_completion(messages, **kwargs):
-        assert messages == [{"role": "user", "content": "hello"}]
+        assert messages[0]["role"] == "system"
+        assert messages[1:] == [{"role": "user", "content": "hello"}]
         return {"choices": [{"message": {"role": "assistant", "content": "hi there"}}]}
 
     monkeypatch.setattr(lmstudio, "chat_completion", fake_chat_completion)
