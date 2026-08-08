@@ -1,31 +1,126 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import './App.css'
 
 const API_BASE_URL = 'http://localhost:8001'
 
-type HealthStatus =
-  | { state: 'loading' }
-  | { state: 'ok'; body: unknown }
-  | { state: 'error'; message: string }
+interface ChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+type LlmStatus = 'checking' | 'online' | 'offline'
 
 function App() {
-  const [health, setHealth] = useState<HealthStatus>({ state: 'loading' })
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [input, setInput] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [llmStatus, setLlmStatus] = useState<LlmStatus>('checking')
+  const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/health`)
-      .then((res) => res.json())
-      .then((body) => setHealth({ state: 'ok', body }))
-      .catch((err) => setHealth({ state: 'error', message: String(err) }))
+    fetch(`${API_BASE_URL}/llm/health`)
+      .then((res) => (res.ok ? setLlmStatus('online') : setLlmStatus('offline')))
+      .catch(() => setLlmStatus('offline'))
   }, [])
 
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages, sending])
+
+  async function sendMessage() {
+    const content = input.trim()
+    if (!content || sending) return
+
+    const nextMessages: ChatMessage[] = [...messages, { role: 'user', content }]
+    setMessages(nextMessages)
+    setInput('')
+    setSending(true)
+    setError(null)
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/llm/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: nextMessages }),
+      })
+
+      if (!res.ok) {
+        throw new Error(`Backend returned ${res.status}`)
+      }
+
+      const body = await res.json()
+      const reply = body?.choices?.[0]?.message?.content
+      if (typeof reply !== 'string') {
+        throw new Error('Unexpected response shape from backend')
+      }
+
+      setMessages((prev) => [...prev, { role: 'assistant', content: reply }])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault()
+    void sendMessage()
+  }
+
+  function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      void sendMessage()
+    }
+  }
+
   return (
-    <>
-      <h1>Nurse — Passing Nurse Console</h1>
-      <p>Backend health check ({API_BASE_URL}/health):</p>
-      {health.state === 'loading' && <p>Checking backend…</p>}
-      {health.state === 'ok' && <pre>{JSON.stringify(health.body, null, 2)}</pre>}
-      {health.state === 'error' && <p style={{ color: 'red' }}>Error: {health.message}</p>}
-    </>
+    <div className="chat-page">
+      <header className="chat-header">
+        <h1>Nurse — Exam Chat</h1>
+        <span className={`llm-status llm-status--${llmStatus}`}>
+          {llmStatus === 'checking' && 'Checking LLM…'}
+          {llmStatus === 'online' && 'LLM connected'}
+          {llmStatus === 'offline' && 'LLM unreachable'}
+        </span>
+      </header>
+
+      <div className="chat-window">
+        {messages.length === 0 && (
+          <p className="chat-empty">Start the conversation to begin the exam scenario.</p>
+        )}
+        {messages.map((msg, i) => (
+          <div key={i} className={`chat-bubble chat-bubble--${msg.role}`}>
+            <span className="chat-bubble-role">{msg.role === 'user' ? 'You' : 'AI'}</span>
+            <p>{msg.content}</p>
+          </div>
+        ))}
+        {sending && (
+          <div className="chat-bubble chat-bubble--assistant chat-bubble--pending">
+            <span className="chat-bubble-role">AI</span>
+            <p>…</p>
+          </div>
+        )}
+        <div ref={bottomRef} />
+      </div>
+
+      {error && <p className="chat-error">Error: {error}</p>}
+
+      <form className="chat-input-row" onSubmit={handleSubmit}>
+        <textarea
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder="Type your response…"
+          rows={2}
+          disabled={sending}
+        />
+        <button type="submit" disabled={sending || !input.trim()}>
+          Send
+        </button>
+      </form>
+    </div>
   )
 }
 
