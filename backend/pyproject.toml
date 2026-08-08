@@ -1,0 +1,23 @@
+[project]
+name = "nurse-backend"
+version = "0.1.0"
+description = "Nurse backend — FastAPI service integrating with LM Studio"
+requires-python = ">=3.11,<4.0"
+dependencies = [
+    "fastapi (>=0.115,<1.0)",
+    "uvicorn[standard] (>=0.32,<1.0)"
+]
+
+[tool.poetry]
+package-mode = false
+
+[tool.poetry.group.dev.dependencies]
+pytest = ">=8.0,<9.0"
+httpx = ">=0.27,<1.0"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[build-system]
+requires = ["poetry-core>=2.0.0"]
+build-backend = "poetry.core.masonry.api"

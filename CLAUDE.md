@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-This repository is a fresh scaffold — as of now it contains only this file and a `README.md`. No backend, frontend, or build tooling has been created yet. The sections below describe the intended architecture as agreed with the user; update this file as the real structure is built out (add actual build/lint/test commands once they exist — do not assume the placeholders below without verifying against the current code).
+Basic scaffolding exists for all three subprojects (`backend`, `frontend-nurse`, `frontend-examiner`) — each runs and the frontends successfully call the backend's `/health` endpoint. No business logic (exam sessions, LM Studio integration, websockets, examiner corrections) has been implemented yet — that's future work. Update this file as the real structure is built out.
 
 ## What Nurse is
 
@@ -38,4 +38,23 @@ Key architectural points to keep in mind once code exists:
 
 ## Commands
 
-No build, lint, or test tooling exists yet. Once the backend and front ends are scaffolded, replace this section with the actual commands (e.g. `uvicorn` entrypoint and `pytest` for the backend, `npm run dev`/`build`/`test` for each frontend) — do not guess at commands that haven't been verified to work.
+**Ports**: backend on `8001` (not the uvicorn-conventional 8000 — that port is occupied by an unrelated local Docker service on this machine), frontend-nurse on `5173`, frontend-examiner on `5174`. Both frontends set `strictPort: true` in `vite.config.ts` so a conflict fails loudly instead of silently rebinding outside the backend's CORS allow-list.
+
+Backend uses **Poetry**; if `poetry install`/`poetry env info` fails with a `.pyenv/shims/python` error, it's because the machine's pyenv global is set to "system" with no bare `python` shim — `backend/.python-version` (pyenv local) already pins a working interpreter for this directory, so this shouldn't recur, but if it does, don't change the global pyenv version — fix it scoped to the directory that needs it.
+
+```bash
+# backend (from /backend)
+poetry install
+poetry run uvicorn app.main:app --reload --port 8001
+poetry run pytest
+
+# frontend-nurse (from /frontend-nurse)
+npm install
+npm run dev        # http://localhost:5173
+
+# frontend-examiner (from /frontend-examiner)
+npm install
+npm run dev        # http://localhost:5174
+```
+
+No linter/formatter configured for the backend yet (dev deps are just `pytest` + `httpx`). Each frontend has `npm run build` and `npm run lint` (oxlint) from the Vite template, not yet exercised beyond scaffolding.
