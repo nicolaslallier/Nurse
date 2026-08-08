@@ -13,6 +13,7 @@ from app.lmstudio import LMStudioError
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     store.init_db()
     yield
+    store.close_db()
 
 
 app = FastAPI(title="Nurse Backend", lifespan=lifespan)
