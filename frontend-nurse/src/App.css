@@ -100,6 +100,18 @@
   color: var(--text);
 }
 
+.chat-bubble-corrected {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #b45309;
+  background: rgba(180, 83, 9, 0.14);
+}
+
 .chat-error {
   color: #dc2626;
   padding: 0 24px;

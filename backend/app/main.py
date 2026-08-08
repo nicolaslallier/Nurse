@@ -84,3 +84,29 @@ def list_sessions() -> list[dict[str, Any]]:
 def session_messages(session_id: str) -> list[dict[str, Any]]:
     """Full persisted transcript for one session, for the examiner to watch live or review later."""
     return store.get_messages(session_id)
+
+
+class MessageCorrection(BaseModel):
+    content: str
+
+
+@app.patch("/sessions/{session_id}/messages/{message_id}")
+def correct_message(session_id: str, message_id: int, correction: MessageCorrection) -> dict[str, Any]:
+    """Let the examiner overwrite an AI turn that has gone off track.
+
+    The correction replaces the stored content (the original is kept in
+    `original_content` for audit), so it becomes part of the conversation
+    history the nurse's client sends back on the next `/llm/chat` call —
+    steering the AI's subsequent responses, not just the displayed transcript.
+    """
+    content = correction.content.strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="content must not be empty")
+
+    message = store.get_message(session_id, message_id)
+    if message is None:
+        raise HTTPException(status_code=404, detail="message not found")
+    if message["role"] != "assistant":
+        raise HTTPException(status_code=400, detail="only assistant messages can be corrected")
+
+    return store.update_message(session_id, message_id, content)

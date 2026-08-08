@@ -2,10 +2,18 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import './App.css'
 
 const API_BASE_URL = 'http://localhost:8001'
+const CORRECTIONS_POLL_MS = 3000
 
 interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
+  corrected?: boolean
+}
+
+interface TranscriptMessage {
+  role: string
+  content: string
+  corrected_at: string | null
 }
 
 type LlmStatus = 'checking' | 'online' | 'offline'
@@ -38,6 +46,65 @@ function App() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, sending])
+
+  // Hydrate from the persisted transcript so a reload doesn't lose history (the
+  // session_id is kept in sessionStorage and outlives the in-memory chat state),
+  // and so the correction poll below stays index-aligned with the backend from the start.
+  useEffect(() => {
+    let cancelled = false
+
+    async function loadHistory() {
+      try {
+        const res = await fetch(`${API_BASE_URL}/sessions/${sessionId}/messages`)
+        if (!res.ok) return
+        const transcript: TranscriptMessage[] = await res.json()
+        if (cancelled) return
+        setMessages(
+          transcript
+            .filter((m) => m.role === 'user' || m.role === 'assistant')
+            .map((m) => ({
+              role: m.role as 'user' | 'assistant',
+              content: m.content,
+              corrected: Boolean(m.corrected_at),
+            })),
+        )
+      } catch {
+        // no persisted history yet — start with an empty conversation
+      }
+    }
+
+    loadHistory()
+    return () => {
+      cancelled = true
+    }
+  }, [sessionId])
+
+  // Pick up examiner corrections: the backend transcript is the source of truth,
+  // so reconcile our optimistic local messages against it by position. A corrected
+  // assistant reply also becomes part of the history sent on the next /llm/chat call,
+  // which is how the correction steers the AI's subsequent responses.
+  useEffect(() => {
+    const interval = setInterval(async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/sessions/${sessionId}/messages`)
+        if (!res.ok) return
+        const transcript: TranscriptMessage[] = await res.json()
+
+        setMessages((prev) =>
+          prev.map((msg, i) => {
+            const canonical = transcript[i]
+            if (!canonical || canonical.role !== msg.role) return msg
+            if (canonical.content === msg.content) return msg
+            return { ...msg, content: canonical.content, corrected: Boolean(canonical.corrected_at) }
+          }),
+        )
+      } catch {
+        // transient network error — the next poll will retry
+      }
+    }, CORRECTIONS_POLL_MS)
+
+    return () => clearInterval(interval)
+  }, [sessionId])
 
   async function sendMessage() {
     const content = input.trim()
@@ -106,7 +173,10 @@ function App() {
         )}
         {messages.map((msg, i) => (
           <div key={i} className={`chat-bubble chat-bubble--${msg.role}`}>
-            <span className="chat-bubble-role">{msg.role === 'user' ? 'You' : 'AI'}</span>
+            <span className="chat-bubble-role">
+              {msg.role === 'user' ? 'You' : 'AI'}
+              {msg.corrected && <span className="chat-bubble-corrected">corrected by examiner</span>}
+            </span>
             <p>{msg.content}</p>
           </div>
         ))}

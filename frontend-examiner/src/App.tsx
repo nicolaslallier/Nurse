@@ -13,8 +13,11 @@ interface SessionSummary {
 }
 
 interface TranscriptMessage {
+  id: number
   role: string
   content: string
+  original_content: string | null
+  corrected_at: string | null
   created_at: string
 }
 
@@ -32,6 +35,10 @@ function App() {
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [selectedSession, setSelectedSession] = useState<string | null>(null)
   const [messages, setMessages] = useState<TranscriptMessage[]>([])
+  const [editingId, setEditingId] = useState<number | null>(null)
+  const [editingContent, setEditingContent] = useState('')
+  const [correctionError, setCorrectionError] = useState<string | null>(null)
+  const [savingCorrection, setSavingCorrection] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -65,6 +72,12 @@ function App() {
   }, [])
 
   useEffect(() => {
+    setEditingId(null)
+    setEditingContent('')
+    setCorrectionError(null)
+  }, [selectedSession])
+
+  useEffect(() => {
     if (!selectedSession) {
       setMessages([])
       return
@@ -94,6 +107,49 @@ function App() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages])
+
+  function startCorrection(message: TranscriptMessage) {
+    setEditingId(message.id)
+    setEditingContent(message.content)
+    setCorrectionError(null)
+  }
+
+  function cancelCorrection() {
+    setEditingId(null)
+    setEditingContent('')
+    setCorrectionError(null)
+  }
+
+  async function saveCorrection(messageId: number) {
+    if (!selectedSession) return
+    const content = editingContent.trim()
+    if (!content) return
+
+    setSavingCorrection(true)
+    setCorrectionError(null)
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/sessions/${selectedSession}/messages/${messageId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content }),
+      })
+
+      if (!res.ok) {
+        const body = await res.json().catch(() => null)
+        throw new Error(body?.detail ?? `Backend returned ${res.status}`)
+      }
+
+      const updated: TranscriptMessage = await res.json()
+      setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)))
+      setEditingId(null)
+      setEditingContent('')
+    } catch (err) {
+      setCorrectionError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSavingCorrection(false)
+    }
+  }
 
   return (
     <div className="examiner-page">
@@ -134,12 +190,56 @@ function App() {
           {selectedSession && messages.length === 0 && (
             <p className="transcript-empty">Waiting for messages…</p>
           )}
-          {messages.map((msg, i) => (
-            <div key={i} className={`transcript-bubble transcript-bubble--${msg.role}`}>
+          {messages.map((msg) => (
+            <div key={msg.id} className={`transcript-bubble transcript-bubble--${msg.role}`}>
               <span className="transcript-bubble-role">
                 {msg.role === 'user' ? 'Nurse' : msg.role === 'assistant' ? 'AI' : msg.role}
+                {msg.corrected_at && <span className="corrected-badge">corrected</span>}
               </span>
-              <p>{msg.content}</p>
+
+              {editingId === msg.id ? (
+                <div className="correction-form">
+                  <textarea
+                    value={editingContent}
+                    onChange={(e) => setEditingContent(e.target.value)}
+                    rows={3}
+                    disabled={savingCorrection}
+                    autoFocus
+                  />
+                  <div className="correction-form-actions">
+                    <button
+                      type="button"
+                      onClick={() => void saveCorrection(msg.id)}
+                      disabled={savingCorrection || !editingContent.trim()}
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      className="correction-cancel"
+                      onClick={cancelCorrection}
+                      disabled={savingCorrection}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  {correctionError && <p className="transcript-error">{correctionError}</p>}
+                </div>
+              ) : (
+                <>
+                  <p>{msg.content}</p>
+                  {msg.role === 'assistant' && (
+                    <button
+                      type="button"
+                      className="correct-button"
+                      onClick={() => startCorrection(msg)}
+                    >
+                      Correct
+                    </button>
+                  )}
+                </>
+              )}
+
               <span className="transcript-bubble-time">{formatTime(msg.created_at)}</span>
             </div>
           ))}
