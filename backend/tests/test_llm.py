@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from app import lmstudio, store
+from app import lmstudio
 from app.lmstudio import LMStudioError
 from app.main import app
 
@@ -36,9 +36,7 @@ def test_llm_health_unreachable(monkeypatch) -> None:
     assert "Could not reach LM Studio" in response.json()["detail"]
 
 
-def test_llm_chat_ok(monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(store, "DB_PATH", tmp_path / "nurse.db")
-
+def test_llm_chat_ok(monkeypatch) -> None:
     async def fake_chat_completion(messages, **kwargs):
         assert messages == [{"role": "user", "content": "hello"}]
         return {"choices": [{"message": {"role": "assistant", "content": "hi there"}}]}
@@ -54,9 +52,7 @@ def test_llm_chat_ok(monkeypatch, tmp_path) -> None:
     assert response.json()["choices"][0]["message"]["content"] == "hi there"
 
 
-def test_llm_chat_unreachable(monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(store, "DB_PATH", tmp_path / "nurse.db")
-
+def test_llm_chat_unreachable(monkeypatch) -> None:
     async def fake_chat_completion(messages, **kwargs):
         raise LMStudioError("LM Studio request failed: boom")
 
