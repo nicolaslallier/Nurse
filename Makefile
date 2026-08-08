@@ -3,7 +3,8 @@
         dev dev-backend dev-nurse dev-examiner \
         build build-nurse build-examiner \
         lint lint-nurse lint-examiner \
-        test clean
+        test clean \
+        docker-build docker-up docker-down docker-logs
 
 help:
 	@echo "Nurse — cibles disponibles:"
@@ -19,6 +20,10 @@ help:
 	@echo "  make lint              Lint les 2 frontends (oxlint)"
 	@echo "  make test              Lance les tests backend (pytest)"
 	@echo "  make clean             Supprime node_modules/dist/.venv des 3 sous-projets"
+	@echo "  make docker-build      Build les images Docker des 3 sous-projets"
+	@echo "  make docker-up         Lance les 3 sous-projets via docker compose"
+	@echo "  make docker-down       Arrete les containers docker compose"
+	@echo "  make docker-logs       Affiche les logs des containers docker compose"
 
 install: install-backend install-nurse install-examiner
 
@@ -71,3 +76,15 @@ clean:
 	rm -rf frontend-nurse/node_modules frontend-nurse/dist
 	rm -rf frontend-examiner/node_modules frontend-examiner/dist
 	rm -rf backend/.venv
+
+docker-build:
+	docker compose build
+
+docker-up:
+	docker compose up --build
+
+docker-down:
+	docker compose down
+
+docker-logs:
+	docker compose logs -f
