@@ -1,0 +1,29 @@
+services:
+  backend:
+    build: ./backend
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./backend:/app
+    environment:
+      - PYTHONUNBUFFERED=1
+
+  frontend-nurse:
+    build: ./frontend-nurse
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend-nurse:/app
+      - /app/node_modules
+    depends_on:
+      - backend
+
+  frontend-examiner:
+    build: ./frontend-examiner
+    ports:
+      - "5174:5174"
+    volumes:
+      - ./frontend-examiner:/app
+      - /app/node_modules
+    depends_on:
+      - backend

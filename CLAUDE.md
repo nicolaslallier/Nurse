@@ -57,4 +57,14 @@ npm install
 npm run dev        # http://localhost:5174
 ```
 
+### Docker
+
+The whole stack also runs via Docker Compose (each service has a `Dockerfile`; source is bind-mounted for hot reload — dev servers, not production images):
+
+```bash
+docker compose up --build   # or: make docker-up
+```
+
+Backend's Poetry version in `backend/Dockerfile` must stay in sync with whatever generated `backend/poetry.lock` (currently 2.2.1) — a mismatch makes `poetry install` refuse to read the lock file.
+
 No linter/formatter configured for the backend yet (dev deps are just `pytest` + `httpx`). Each frontend has `npm run build` and `npm run lint` (oxlint) from the Vite template, not yet exercised beyond scaffolding.
