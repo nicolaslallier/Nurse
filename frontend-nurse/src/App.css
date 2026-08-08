@@ -22,6 +22,14 @@
   }
 }
 
+.chat-session-id {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+  white-space: nowrap;
+  margin-right: auto;
+}
+
 .llm-status {
   font-family: var(--mono);
   font-size: 13px;

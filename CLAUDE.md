@@ -4,7 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Basic scaffolding exists for all three subprojects (`backend`, `frontend-nurse`, `frontend-examiner`) — each runs and the frontends successfully call the backend's `/health` endpoint. The backend now connects to LM Studio (`app/lmstudio.py`, config in `app/config.py`) via `GET /llm/health` and `POST /llm/chat`, both exercised against a live LM Studio instance. No exam-session business logic, websockets, or examiner-correction mechanism has been implemented yet — that's future work. Update this file as the real structure is built out.
+Basic scaffolding exists for all three subprojects (`backend`, `frontend-nurse`, `frontend-examiner`) — each runs and the frontends successfully call the backend's `/health` endpoint. The backend now connects to LM Studio (`app/lmstudio.py`, config in `app/config.py`) via `GET /llm/health` and `POST /llm/chat`, both exercised against a live LM Studio instance.
+
+Every nurse/AI turn is now persisted server-side: `frontend-nurse` generates a per-tab `session_id` (`crypto.randomUUID()`, kept in `sessionStorage`) and sends it with each `/llm/chat` call; the backend writes each user + assistant message to a SQLite database (`app/store.py`, file at `backend/data/nurse.db`, gitignored) keyed by that `session_id`. `GET /sessions` lists all sessions (id, message count, last activity) and `GET /sessions/{session_id}/messages` returns the full transcript — `frontend-examiner` polls both to show a live-updating, read-only view of every exam conversation, and the SQLite data doubles as the durable record for later review.
+
+This is deliberately simple (polling, not websockets, and no auth/multi-examiner concerns) — no examiner-correction/steering mechanism into the AI's in-flight turn has been implemented yet, that's still future work. Update this file as the real structure is built out.
 
 ## What Nurse is
 

@@ -10,7 +10,18 @@ interface ChatMessage {
 
 type LlmStatus = 'checking' | 'online' | 'offline'
 
+const SESSION_STORAGE_KEY = 'nurse-exam-session-id'
+
+function getSessionId(): string {
+  const existing = sessionStorage.getItem(SESSION_STORAGE_KEY)
+  if (existing) return existing
+  const id = crypto.randomUUID()
+  sessionStorage.setItem(SESSION_STORAGE_KEY, id)
+  return id
+}
+
 function App() {
+  const [sessionId] = useState<string>(getSessionId)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
@@ -42,7 +53,7 @@ function App() {
       const res = await fetch(`${API_BASE_URL}/llm/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: nextMessages }),
+        body: JSON.stringify({ session_id: sessionId, messages: nextMessages }),
       })
 
       if (!res.ok) {
@@ -79,6 +90,9 @@ function App() {
     <div className="chat-page">
       <header className="chat-header">
         <h1>Nurse — Exam Chat</h1>
+        <span className="chat-session-id" title="Give this to the examiner to watch this session">
+          Session: {sessionId.slice(0, 8)}
+        </span>
         <span className={`llm-status llm-status--${llmStatus}`}>
           {llmStatus === 'checking' && 'Checking LLM…'}
           {llmStatus === 'online' && 'LLM connected'}
