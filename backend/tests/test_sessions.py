@@ -98,6 +98,16 @@ def test_nurse_cannot_chat_on_another_nurses_session(nurse_headers, token_factor
     assert response.status_code == 403
 
 
+def test_llm_chat_on_unknown_session_returns_404(nurse_headers) -> None:
+    response = client.post(
+        "/llm/chat",
+        json={"session_id": "does-not-exist", "messages": [{"role": "user", "content": "hi"}]},
+        headers=nurse_headers,
+    )
+
+    assert response.status_code == 404
+
+
 def test_examiner_role_required_for_session_list(nurse_headers) -> None:
     response = client.get("/sessions", headers=nurse_headers)
 
