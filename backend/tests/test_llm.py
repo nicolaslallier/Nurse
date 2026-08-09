@@ -36,7 +36,7 @@ def test_llm_health_unreachable(monkeypatch) -> None:
     assert "Could not reach LM Studio" in response.json()["detail"]
 
 
-def test_llm_chat_ok(monkeypatch) -> None:
+def test_llm_chat_ok(monkeypatch, nurse_headers) -> None:
     async def fake_chat_completion(messages, **kwargs):
         assert messages[0]["role"] == "system"
         assert messages[1:] == [{"role": "user", "content": "hello"}]
@@ -44,24 +44,28 @@ def test_llm_chat_ok(monkeypatch) -> None:
 
     monkeypatch.setattr(lmstudio, "chat_completion", fake_chat_completion)
 
+    session_id = client.post("/sessions", json={}, headers=nurse_headers).json()["session_id"]
     response = client.post(
         "/llm/chat",
-        json={"session_id": "session-1", "messages": [{"role": "user", "content": "hello"}]},
+        json={"session_id": session_id, "messages": [{"role": "user", "content": "hello"}]},
+        headers=nurse_headers,
     )
 
     assert response.status_code == 200
     assert response.json()["choices"][0]["message"]["content"] == "hi there"
 
 
-def test_llm_chat_unreachable(monkeypatch) -> None:
+def test_llm_chat_unreachable(monkeypatch, nurse_headers) -> None:
     async def fake_chat_completion(messages, **kwargs):
         raise LMStudioError("LM Studio request failed: boom")
 
     monkeypatch.setattr(lmstudio, "chat_completion", fake_chat_completion)
 
+    session_id = client.post("/sessions", json={}, headers=nurse_headers).json()["session_id"]
     response = client.post(
         "/llm/chat",
-        json={"session_id": "session-1", "messages": [{"role": "user", "content": "hello"}]},
+        json={"session_id": session_id, "messages": [{"role": "user", "content": "hello"}]},
+        headers=nurse_headers,
     )
 
     assert response.status_code == 502

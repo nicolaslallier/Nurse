@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useAuth } from 'react-oidc-context'
+import { apiFetch } from './api'
 import './App.css'
 
-const API_BASE_URL = 'http://localhost:8001'
 const CORRECTIONS_POLL_MS = 3000
 
 interface ChatMessage {
@@ -26,16 +27,11 @@ type LlmStatus = 'checking' | 'online' | 'offline'
 
 const SESSION_STORAGE_KEY = 'nurse-exam-session-id'
 
-function getSessionId(): string {
-  const existing = sessionStorage.getItem(SESSION_STORAGE_KEY)
-  if (existing) return existing
-  const id = crypto.randomUUID()
-  sessionStorage.setItem(SESSION_STORAGE_KEY, id)
-  return id
-}
-
 function App() {
-  const [sessionId] = useState<string>(getSessionId)
+  const auth = useAuth()
+  const accessToken = auth.user?.access_token
+
+  const [sessionId, setSessionId] = useState<string | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
@@ -45,31 +41,62 @@ function App() {
   const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/llm/health`)
+    apiFetch(accessToken, '/llm/health')
       .then((res) => (res.ok ? setLlmStatus('online') : setLlmStatus('offline')))
       .catch(() => setLlmStatus('offline'))
-  }, [])
+  }, [accessToken])
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/scenario`)
+    apiFetch(accessToken, '/scenario')
       .then((res) => (res.ok ? res.json() : null))
       .then((body) => setScenario(body))
       .catch(() => setScenario(null))
-  }, [])
+  }, [accessToken])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, sending])
 
-  // Hydrate from the persisted transcript so a reload doesn't lose history (the
-  // session_id is kept in sessionStorage and outlives the in-memory chat state),
+  // The backend now mints session_id (tied to the authenticated nurse) rather
+  // than the client inventing one — cache it in sessionStorage so a reload
+  // doesn't lose it or mint a second session for the same tab.
+  useEffect(() => {
+    if (!auth.isAuthenticated) return
+    let cancelled = false
+
+    async function ensureSession() {
+      const cached = sessionStorage.getItem(SESSION_STORAGE_KEY)
+      if (cached) {
+        setSessionId(cached)
+        return
+      }
+      try {
+        const res = await apiFetch(accessToken, '/sessions', { method: 'POST', body: JSON.stringify({}) })
+        if (!res.ok) throw new Error(`Backend returned ${res.status}`)
+        const body = await res.json()
+        if (cancelled) return
+        sessionStorage.setItem(SESSION_STORAGE_KEY, body.session_id)
+        setSessionId(body.session_id)
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err))
+      }
+    }
+
+    ensureSession()
+    return () => {
+      cancelled = true
+    }
+  }, [auth.isAuthenticated, accessToken])
+
+  // Hydrate from the persisted transcript so a reload doesn't lose history,
   // and so the correction poll below stays index-aligned with the backend from the start.
   useEffect(() => {
+    if (!sessionId) return
     let cancelled = false
 
     async function loadHistory() {
       try {
-        const res = await fetch(`${API_BASE_URL}/sessions/${sessionId}/messages`)
+        const res = await apiFetch(accessToken, `/sessions/${sessionId}/messages`)
         if (!res.ok) return
         const transcript: TranscriptMessage[] = await res.json()
         if (cancelled) return
@@ -91,16 +118,18 @@ function App() {
     return () => {
       cancelled = true
     }
-  }, [sessionId])
+  }, [sessionId, accessToken])
 
   // Pick up examiner corrections: the backend transcript is the source of truth,
   // so reconcile our optimistic local messages against it by position. A corrected
   // assistant reply also becomes part of the history sent on the next /llm/chat call,
   // which is how the correction steers the AI's subsequent responses.
   useEffect(() => {
+    if (!sessionId) return
+
     const interval = setInterval(async () => {
       try {
-        const res = await fetch(`${API_BASE_URL}/sessions/${sessionId}/messages`)
+        const res = await apiFetch(accessToken, `/sessions/${sessionId}/messages`)
         if (!res.ok) return
         const transcript: TranscriptMessage[] = await res.json()
 
@@ -118,11 +147,11 @@ function App() {
     }, CORRECTIONS_POLL_MS)
 
     return () => clearInterval(interval)
-  }, [sessionId])
+  }, [sessionId, accessToken])
 
   async function sendMessage() {
     const content = input.trim()
-    if (!content || sending) return
+    if (!content || sending || !sessionId) return
 
     const nextMessages: ChatMessage[] = [...messages, { role: 'user', content }]
     setMessages(nextMessages)
@@ -131,9 +160,8 @@ function App() {
     setError(null)
 
     try {
-      const res = await fetch(`${API_BASE_URL}/llm/chat`, {
+      const res = await apiFetch(accessToken, '/llm/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ session_id: sessionId, messages: nextMessages }),
       })
 
@@ -167,17 +195,52 @@ function App() {
     }
   }
 
+  if (auth.isLoading) {
+    return (
+      <div className="chat-page">
+        <p className="chat-empty">Loading…</p>
+      </div>
+    )
+  }
+
+  if (auth.error) {
+    return (
+      <div className="chat-page sign-in-page">
+        <p className="chat-error">Sign-in error: {auth.error.message}</p>
+        <button onClick={() => auth.signinRedirect()}>Try again</button>
+      </div>
+    )
+  }
+
+  if (!auth.isAuthenticated) {
+    return (
+      <div className="chat-page sign-in-page">
+        <h1>Nurse — Exam Chat</h1>
+        <p>Sign in with your nurse account to start the exam.</p>
+        <button onClick={() => auth.signinRedirect()}>Sign in</button>
+      </div>
+    )
+  }
+
   return (
     <div className="chat-page">
       <header className="chat-header">
         <h1>Nurse — Exam Chat</h1>
-        <span className="chat-session-id" title="Give this to the examiner to watch this session">
-          Session: {sessionId.slice(0, 8)}
-        </span>
+        {sessionId && (
+          <span className="chat-session-id" title="Give this to the examiner to watch this session">
+            Session: {sessionId.slice(0, 8)}
+          </span>
+        )}
         <span className={`llm-status llm-status--${llmStatus}`}>
           {llmStatus === 'checking' && 'Checking LLM…'}
           {llmStatus === 'online' && 'LLM connected'}
           {llmStatus === 'offline' && 'LLM unreachable'}
+        </span>
+        <span className="chat-user">
+          {auth.user?.profile.preferred_username}
+          <button className="sign-out-button" onClick={() => auth.removeUser()}>
+            Sign out
+          </button>
         </span>
       </header>
 
@@ -219,9 +282,9 @@ function App() {
           onKeyDown={handleKeyDown}
           placeholder="Type your response…"
           rows={2}
-          disabled={sending}
+          disabled={sending || !sessionId}
         />
-        <button type="submit" disabled={sending || !input.trim()}>
+        <button type="submit" disabled={sending || !sessionId || !input.trim()}>
           Send
         </button>
       </form>

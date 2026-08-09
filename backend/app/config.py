@@ -27,3 +27,23 @@ DB_PASSWORD = os.environ.get("NURSE_DB_PASSWORD", "")
 DATABASE_URL = (
     f"postgresql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
 )
+
+# Keycloak/OIDC — the shared instance in the sibling Infra repo (realm
+# "nurse", see /Users/nicolaslallier/Claude/Infra/keycloak/realm-import).
+# KEYCLOAK_ISSUER is compared against the `iss` claim baked into every
+# token Keycloak issues, so it stays at the public hostname in every
+# environment regardless of how *this* backend actually reaches Keycloak.
+# KEYCLOAK_JWKS_URL, like DB_HOST above, defaults to the NGINX-fronted
+# public hostname for local `poetry run uvicorn` dev, and is overridden to
+# the internal service name once the backend container joins infra-net
+# (see docker-compose.yml).
+KEYCLOAK_REALM = os.environ.get("KEYCLOAK_REALM", "nurse")
+KEYCLOAK_ISSUER = os.environ.get(
+    "KEYCLOAK_ISSUER", f"https://keycloak.famillelallier.net/realms/{KEYCLOAK_REALM}"
+)
+KEYCLOAK_JWKS_URL = os.environ.get(
+    "KEYCLOAK_JWKS_URL",
+    f"https://keycloak.famillelallier.net/realms/{KEYCLOAK_REALM}/protocol/openid-connect/certs",
+)
+NURSE_CLIENT_ID = os.environ.get("NURSE_CLIENT_ID", "nurse-frontend")
+EXAMINER_CLIENT_ID = os.environ.get("EXAMINER_CLIENT_ID", "examiner-frontend")
