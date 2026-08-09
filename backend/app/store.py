@@ -68,6 +68,10 @@ END $$;
 _pool: ConnectionPool | None = None
 
 
+#  Arbitrary constant, just needs to be stable across the process/cluster.
+_SCHEMA_LOCK_KEY = 727271
+
+
 def _configure(conn: Any) -> None:
     """Ensure the schema exists on every pool connection, not just at startup.
 
@@ -77,7 +81,15 @@ def _configure(conn: Any) -> None:
     schema until the backend itself restarts. Running this on every new
     connection self-heals that case (CREATE ... IF NOT EXISTS is a no-op
     against an already-provisioned database).
+
+    ConnectionPool opens several connections concurrently (min_size, or all
+    at once on a mass reconnect), so without serialization multiple sessions
+    can run this multi-statement DDL block at the same time and take
+    AccessExclusiveLocks on `messages`/`sessions` in different orders —
+    Postgres reports that as a deadlock. pg_advisory_xact_lock forces those
+    connections to queue up instead; the lock auto-releases at commit.
     """
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (_SCHEMA_LOCK_KEY,))
     conn.execute(SCHEMA)
     conn.commit()
 
