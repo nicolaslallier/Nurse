@@ -246,6 +246,80 @@ def test_correcting_unknown_message_returns_404(nurse_headers, examiner_headers)
     assert response.status_code == 404
 
 
+def test_examiner_can_pause_and_resume_session(nurse_headers, examiner_headers) -> None:
+    session_id = _create_session(nurse_headers)
+
+    response = client.patch(f"/sessions/{session_id}/pause", json={"paused": True}, headers=examiner_headers)
+    assert response.status_code == 200
+    assert response.json()["paused"] is True
+
+    status = client.get(f"/sessions/{session_id}", headers=nurse_headers).json()
+    assert status["paused"] is True
+
+    sessions = {s["session_id"]: s for s in client.get("/sessions", headers=examiner_headers).json()}
+    assert sessions[session_id]["paused"] is True
+    assert sessions[session_id]["examiner_username"] == "examiner.demo"
+
+    response = client.patch(f"/sessions/{session_id}/pause", json={"paused": False}, headers=examiner_headers)
+    assert response.status_code == 200
+    assert response.json()["paused"] is False
+
+
+def test_nurse_cannot_pause_session(nurse_headers) -> None:
+    session_id = _create_session(nurse_headers)
+
+    response = client.patch(f"/sessions/{session_id}/pause", json={"paused": True}, headers=nurse_headers)
+
+    assert response.status_code == 403
+
+
+def test_pause_unknown_session_returns_404(examiner_headers) -> None:
+    response = client.patch("/sessions/does-not-exist/pause", json={"paused": True}, headers=examiner_headers)
+
+    assert response.status_code == 404
+
+
+def test_llm_chat_blocked_while_paused(nurse_headers, examiner_headers) -> None:
+    session_id = _create_session(nurse_headers)
+    client.patch(f"/sessions/{session_id}/pause", json={"paused": True}, headers=examiner_headers)
+
+    response = client.post(
+        "/llm/chat",
+        json={"session_id": session_id, "messages": [{"role": "user", "content": "hi"}]},
+        headers=nurse_headers,
+    )
+
+    assert response.status_code == 409
+
+
+def test_llm_chat_resumes_after_unpause(monkeypatch, nurse_headers, examiner_headers) -> None:
+    async def fake_chat_completion(messages, **kwargs):
+        return {"choices": [{"message": {"role": "assistant", "content": "reply"}}]}
+
+    monkeypatch.setattr(lmstudio, "chat_completion", fake_chat_completion)
+
+    session_id = _create_session(nurse_headers)
+    client.patch(f"/sessions/{session_id}/pause", json={"paused": True}, headers=examiner_headers)
+    client.patch(f"/sessions/{session_id}/pause", json={"paused": False}, headers=examiner_headers)
+
+    response = client.post(
+        "/llm/chat",
+        json={"session_id": session_id, "messages": [{"role": "user", "content": "hi"}]},
+        headers=nurse_headers,
+    )
+
+    assert response.status_code == 200
+
+
+def test_nurse_cannot_view_status_of_another_nurses_session(nurse_headers, token_factory) -> None:
+    session_id = _create_session(nurse_headers)
+    other_nurse_headers = {"Authorization": f"Bearer {token_factory('nurse-2', 'other.nurse', ['nurse'])}"}
+
+    response = client.get(f"/sessions/{session_id}", headers=other_nurse_headers)
+
+    assert response.status_code == 403
+
+
 def test_correction_content_must_not_be_blank(monkeypatch, nurse_headers, examiner_headers) -> None:
     async def fake_chat_completion(messages, **kwargs):
         return {"choices": [{"message": {"role": "assistant", "content": "reply"}}]}

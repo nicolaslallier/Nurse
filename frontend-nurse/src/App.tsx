@@ -4,6 +4,7 @@ import { apiFetch } from './api'
 import './App.css'
 
 const CORRECTIONS_POLL_MS = 3000
+const PAUSE_POLL_MS = 2000
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -38,6 +39,7 @@ function App() {
   const [error, setError] = useState<string | null>(null)
   const [llmStatus, setLlmStatus] = useState<LlmStatus>('checking')
   const [scenario, setScenario] = useState<Scenario | null>(null)
+  const [paused, setPaused] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -172,9 +174,36 @@ function App() {
     return () => clearInterval(interval)
   }, [sessionId, accessToken, invalidateSession])
 
+  // The examiner can pause the exam (to correct the AI without a new message
+  // racing in underneath them) — poll the lightweight session status so this
+  // tab shows a blocking overlay and picks resume back up automatically.
+  useEffect(() => {
+    if (!sessionId) return
+
+    let cancelled = false
+
+    async function checkPaused() {
+      try {
+        const res = await apiFetch(accessToken, `/sessions/${sessionId}`)
+        if (!res.ok) return
+        const session: { paused: boolean } = await res.json()
+        if (!cancelled) setPaused(session.paused)
+      } catch {
+        // transient network error — the next poll will retry
+      }
+    }
+
+    checkPaused()
+    const interval = setInterval(checkPaused, PAUSE_POLL_MS)
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+    }
+  }, [sessionId, accessToken])
+
   async function sendMessage() {
     const content = input.trim()
-    if (!content || sending || !sessionId) return
+    if (!content || sending || !sessionId || paused) return
 
     const nextMessages: ChatMessage[] = [...messages, { role: 'user', content }]
     setMessages(nextMessages)
@@ -191,6 +220,11 @@ function App() {
       if (res.status === 404) {
         invalidateSession()
         throw new Error('Your session had expired — started a new one. Please resend your message.')
+      }
+
+      if (res.status === 409) {
+        setPaused(true)
+        throw new Error('The exam is paused by the examiner. Please wait.')
       }
 
       if (!res.ok) {
@@ -279,6 +313,12 @@ function App() {
         </div>
       )}
 
+      {paused && (
+        <div className="pause-banner" role="alert">
+          ⏸ Exam paused by the examiner — please wait…
+        </div>
+      )}
+
       <div className="chat-window">
         {messages.length === 0 && (
           <p className="chat-empty">Start the conversation to begin the exam scenario.</p>
@@ -308,11 +348,11 @@ function App() {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Type your response…"
+          placeholder={paused ? 'Exam paused…' : 'Type your response…'}
           rows={2}
-          disabled={sending || !sessionId}
+          disabled={sending || !sessionId || paused}
         />
-        <button type="submit" disabled={sending || !sessionId || !input.trim()}>
+        <button type="submit" disabled={sending || !sessionId || !input.trim() || paused}>
           Send
         </button>
       </form>

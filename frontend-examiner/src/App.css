@@ -165,6 +165,53 @@
   gap: 14px;
 }
 
+.transcript-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.transcript-header-title {
+  font-family: var(--mono);
+  font-size: 14px;
+  color: var(--text-h);
+  margin-right: auto;
+}
+
+.paused-badge {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #b91c1c;
+  background: rgba(185, 28, 28, 0.14);
+}
+
+.pause-button {
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 16px;
+  border-radius: 8px;
+  border: none;
+  background: #b91c1c;
+  color: #fff;
+  cursor: pointer;
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+
+.pause-button--resume {
+  background: #16a34a;
+}
+
 .transcript-empty {
   color: var(--text);
   text-align: center;

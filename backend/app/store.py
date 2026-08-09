@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS paused BOOLEAN NOT NULL DEFAULT false;
+
 CREATE TABLE IF NOT EXISTS messages (
     id BIGSERIAL PRIMARY KEY,
     session_id TEXT NOT NULL,
@@ -129,7 +131,7 @@ def create_session(
                 INSERT INTO sessions (session_id, nurse_user_id, nurse_username, scenario_id)
                 VALUES (%s, %s, %s, %s)
                 RETURNING session_id, nurse_user_id, nurse_username,
-                          examiner_user_id, examiner_username, scenario_id, created_at
+                          examiner_user_id, examiner_username, scenario_id, paused, created_at
                 """,
                 (session_id, nurse_user_id, nurse_username, scenario_id),
             )
@@ -143,11 +145,31 @@ def get_session(session_id: str) -> dict[str, Any] | None:
             cur.execute(
                 """
                 SELECT session_id, nurse_user_id, nurse_username,
-                       examiner_user_id, examiner_username, scenario_id, created_at
+                       examiner_user_id, examiner_username, scenario_id, paused, created_at
                 FROM sessions
                 WHERE session_id = %s
                 """,
                 (session_id,),
+            )
+            row = cur.fetchone()
+    return _serialize(row) if row is not None else None
+
+
+def set_paused(session_id: str, paused: bool) -> dict[str, Any] | None:
+    """Examiner pause/resume toggle. Blocks the nurse's /llm/chat calls while
+    paused (checked in main.py) so the examiner can correct an AI turn
+    without a new message racing in underneath them."""
+    with _get_pool().connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                UPDATE sessions
+                SET paused = %s
+                WHERE session_id = %s
+                RETURNING session_id, nurse_user_id, nurse_username,
+                          examiner_user_id, examiner_username, scenario_id, paused, created_at
+                """,
+                (paused, session_id),
             )
             row = cur.fetchone()
     return _serialize(row) if row is not None else None
@@ -189,6 +211,7 @@ def list_sessions() -> list[dict[str, Any]]:
                     s.examiner_user_id,
                     s.examiner_username,
                     s.scenario_id,
+                    s.paused,
                     s.created_at AS started_at,
                     COALESCE(MAX(m.created_at), s.created_at) AS last_activity,
                     COUNT(m.id) AS message_count

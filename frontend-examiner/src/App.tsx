@@ -13,6 +13,7 @@ interface SessionSummary {
   started_at: string
   last_activity: string
   message_count: number
+  paused: boolean
 }
 
 interface TranscriptMessage {
@@ -45,7 +46,11 @@ function App() {
   const [editingContent, setEditingContent] = useState('')
   const [correctionError, setCorrectionError] = useState<string | null>(null)
   const [savingCorrection, setSavingCorrection] = useState(false)
+  const [pausing, setPausing] = useState(false)
+  const [pauseError, setPauseError] = useState<string | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
+
+  const currentSession = sessions.find((s) => s.session_id === selectedSession) ?? null
 
   useEffect(() => {
     apiFetch(accessToken, '/health')
@@ -82,6 +87,7 @@ function App() {
     setEditingId(null)
     setEditingContent('')
     setCorrectionError(null)
+    setPauseError(null)
   }, [selectedSession])
 
   useEffect(() => {
@@ -157,6 +163,35 @@ function App() {
     }
   }
 
+  async function togglePause() {
+    if (!selectedSession || !currentSession) return
+    const nextPaused = !currentSession.paused
+
+    setPausing(true)
+    setPauseError(null)
+
+    try {
+      const res = await apiFetch(accessToken, `/sessions/${selectedSession}/pause`, {
+        method: 'PATCH',
+        body: JSON.stringify({ paused: nextPaused }),
+      })
+
+      if (!res.ok) {
+        const body = await res.json().catch(() => null)
+        throw new Error(body?.detail ?? `Backend returned ${res.status}`)
+      }
+
+      const updated: { paused: boolean } = await res.json()
+      setSessions((prev) =>
+        prev.map((s) => (s.session_id === selectedSession ? { ...s, paused: updated.paused } : s)),
+      )
+    } catch (err) {
+      setPauseError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setPausing(false)
+    }
+  }
+
   if (auth.isLoading) {
     return (
       <div className="examiner-page">
@@ -212,7 +247,10 @@ function App() {
                   className={`session-item${session.session_id === selectedSession ? ' session-item--active' : ''}`}
                   onClick={() => setSelectedSession(session.session_id)}
                 >
-                  <span className="session-item-id">{session.nurse_username}</span>
+                  <span className="session-item-id">
+                    {session.nurse_username}
+                    {session.paused && <span className="paused-badge">Paused</span>}
+                  </span>
                   <span className="session-item-meta">
                     {session.message_count} msgs · {formatTime(session.last_activity)}
                     {session.examiner_username && ` · reviewed by ${session.examiner_username}`}
@@ -226,6 +264,23 @@ function App() {
         <main className="transcript">
           {!selectedSession && (
             <p className="transcript-empty">Select a session to view the transcript.</p>
+          )}
+          {selectedSession && currentSession && (
+            <div className="transcript-header">
+              <span className="transcript-header-title">
+                {currentSession.nurse_username}
+                {currentSession.paused && <span className="paused-badge">Paused</span>}
+              </span>
+              <button
+                type="button"
+                className={`pause-button${currentSession.paused ? ' pause-button--resume' : ''}`}
+                onClick={() => void togglePause()}
+                disabled={pausing}
+              >
+                {currentSession.paused ? 'Resume exam' : 'Pause exam'}
+              </button>
+              {pauseError && <p className="transcript-error">{pauseError}</p>}
+            </div>
           )}
           {selectedSession && messages.length === 0 && (
             <p className="transcript-empty">Waiting for messages…</p>

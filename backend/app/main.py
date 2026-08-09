@@ -85,6 +85,8 @@ async def llm_chat(
         raise HTTPException(status_code=404, detail="session not found")
     if session["nurse_user_id"] != user.sub:
         raise HTTPException(status_code=403, detail="not your session")
+    if session["paused"]:
+        raise HTTPException(status_code=409, detail="exam is paused")
 
     if not request.messages:
         raise HTTPException(status_code=400, detail="messages must not be empty")
@@ -114,6 +116,46 @@ async def llm_chat(
 def list_sessions(user: auth.CurrentUser = Depends(auth.get_examiner_user)) -> list[dict[str, Any]]:
     """All exam sessions with any recorded chat, most recent first — used by the examiner view."""
     return store.list_sessions()
+
+
+@app.get("/sessions/{session_id}")
+def session_status(
+    session_id: str,
+    user: auth.CurrentUser = Depends(auth.get_current_user),
+) -> dict[str, Any]:
+    """Lightweight session record (notably `paused`) for the nurse client to
+    poll without re-fetching the full transcript on every check."""
+    session = store.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="session not found")
+
+    if "examiner" not in user.roles and not ("nurse" in user.roles and session["nurse_user_id"] == user.sub):
+        raise HTTPException(status_code=403, detail="not authorized for this session")
+
+    return session
+
+
+class PauseRequest(BaseModel):
+    paused: bool
+
+
+@app.patch("/sessions/{session_id}/pause")
+def pause_session(
+    session_id: str,
+    request: PauseRequest,
+    user: auth.CurrentUser = Depends(auth.get_examiner_user),
+) -> dict[str, Any]:
+    """Let the examiner pause the exam to correct the AI without the nurse's
+    client sending another message mid-review, and resume it afterwards."""
+    session = store.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="session not found")
+
+    store.claim_examiner(session_id, user.sub, user.username)
+    updated = store.set_paused(session_id, request.paused)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    return updated
 
 
 @app.get("/sessions/{session_id}/messages")
