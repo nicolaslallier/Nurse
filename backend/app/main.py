@@ -81,7 +81,9 @@ async def llm_chat(
     user: auth.CurrentUser = Depends(auth.get_nurse_user),
 ) -> dict[str, Any]:
     session = store.get_session(request.session_id)
-    if session is None or session["nurse_user_id"] != user.sub:
+    if session is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    if session["nurse_user_id"] != user.sub:
         raise HTTPException(status_code=403, detail="not your session")
 
     if not request.messages:

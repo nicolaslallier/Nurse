@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useAuth } from 'react-oidc-context'
 import { apiFetch } from './api'
 import './App.css'
@@ -57,36 +57,51 @@ function App() {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, sending])
 
-  // The backend now mints session_id (tied to the authenticated nurse) rather
+  // The backend mints session_id (tied to the authenticated nurse) rather
   // than the client inventing one — cache it in sessionStorage so a reload
   // doesn't lose it or mint a second session for the same tab.
-  useEffect(() => {
-    if (!auth.isAuthenticated) return
-    let cancelled = false
-
-    async function ensureSession() {
-      const cached = sessionStorage.getItem(SESSION_STORAGE_KEY)
-      if (cached) {
-        setSessionId(cached)
-        return
-      }
+  const mintSession = useCallback(
+    async (cancelledRef: { current: boolean }) => {
       try {
         const res = await apiFetch(accessToken, '/sessions', { method: 'POST', body: JSON.stringify({}) })
         if (!res.ok) throw new Error(`Backend returned ${res.status}`)
         const body = await res.json()
-        if (cancelled) return
+        if (cancelledRef.current) return
         sessionStorage.setItem(SESSION_STORAGE_KEY, body.session_id)
         setSessionId(body.session_id)
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err))
+        if (!cancelledRef.current) setError(err instanceof Error ? err.message : String(err))
       }
+    },
+    [accessToken],
+  )
+
+  // A cached session_id can go stale (e.g. the backend's store was reset, or
+  // the tab's sessionStorage survived across a wiped database) — the backend
+  // then 404s on it forever. Drop the stale id and mint a fresh session
+  // rather than looping on a session that no longer exists.
+  const invalidateSession = useCallback(() => {
+    sessionStorage.removeItem(SESSION_STORAGE_KEY)
+    setSessionId(null)
+    setMessages([])
+    void mintSession({ current: false })
+  }, [mintSession])
+
+  useEffect(() => {
+    if (!auth.isAuthenticated) return
+    const cancelledRef = { current: false }
+
+    const cached = sessionStorage.getItem(SESSION_STORAGE_KEY)
+    if (cached) {
+      setSessionId(cached)
+    } else {
+      mintSession(cancelledRef)
     }
 
-    ensureSession()
     return () => {
-      cancelled = true
+      cancelledRef.current = true
     }
-  }, [auth.isAuthenticated, accessToken])
+  }, [auth.isAuthenticated, accessToken, mintSession])
 
   // Hydrate from the persisted transcript so a reload doesn't lose history,
   // and so the correction poll below stays index-aligned with the backend from the start.
@@ -97,6 +112,10 @@ function App() {
     async function loadHistory() {
       try {
         const res = await apiFetch(accessToken, `/sessions/${sessionId}/messages`)
+        if (res.status === 404) {
+          if (!cancelled) invalidateSession()
+          return
+        }
         if (!res.ok) return
         const transcript: TranscriptMessage[] = await res.json()
         if (cancelled) return
@@ -118,7 +137,7 @@ function App() {
     return () => {
       cancelled = true
     }
-  }, [sessionId, accessToken])
+  }, [sessionId, accessToken, invalidateSession])
 
   // Pick up examiner corrections: the backend transcript is the source of truth,
   // so reconcile our optimistic local messages against it by position. A corrected
@@ -130,6 +149,10 @@ function App() {
     const interval = setInterval(async () => {
       try {
         const res = await apiFetch(accessToken, `/sessions/${sessionId}/messages`)
+        if (res.status === 404) {
+          invalidateSession()
+          return
+        }
         if (!res.ok) return
         const transcript: TranscriptMessage[] = await res.json()
 
@@ -147,7 +170,7 @@ function App() {
     }, CORRECTIONS_POLL_MS)
 
     return () => clearInterval(interval)
-  }, [sessionId, accessToken])
+  }, [sessionId, accessToken, invalidateSession])
 
   async function sendMessage() {
     const content = input.trim()
@@ -164,6 +187,11 @@ function App() {
         method: 'POST',
         body: JSON.stringify({ session_id: sessionId, messages: nextMessages }),
       })
+
+      if (res.status === 404) {
+        invalidateSession()
+        throw new Error('Your session had expired — started a new one. Please resend your message.')
+      }
 
       if (!res.ok) {
         throw new Error(`Backend returned ${res.status}`)
