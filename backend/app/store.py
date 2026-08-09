@@ -31,16 +31,29 @@ CREATE INDEX IF NOT EXISTS idx_messages_session_id ON messages(session_id);
 _pool: ConnectionPool | None = None
 
 
+def _configure(conn: Any) -> None:
+    """Ensure the schema exists on every pool connection, not just at startup.
+
+    If the Postgres container gets restarted/recreated out from under a running
+    backend (e.g. while iterating on the Infra stack), the pool reconnects but
+    a fresh Postgres has no `messages` table — and nothing else re-runs the
+    schema until the backend itself restarts. Running this on every new
+    connection self-heals that case (CREATE ... IF NOT EXISTS is a no-op
+    against an already-provisioned database).
+    """
+    conn.execute(SCHEMA)
+    conn.commit()
+
+
 def _get_pool() -> ConnectionPool:
     global _pool
     if _pool is None:
-        _pool = ConnectionPool(config.DATABASE_URL, open=True)
+        _pool = ConnectionPool(config.DATABASE_URL, open=True, configure=_configure)
     return _pool
 
 
 def init_db() -> None:
-    with _get_pool().connection() as conn:
-        conn.execute(SCHEMA)
+    _get_pool()
 
 
 def close_db() -> None:
